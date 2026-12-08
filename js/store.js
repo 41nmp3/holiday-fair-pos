@@ -141,6 +141,38 @@ export async function adminRpc(name, args) {
   return data;
 }
 
+// Reads everything the end-of-day report needs with the admin login,
+// fresh from the database (not the copy on screen). Test records are
+// filtered out by the database query itself.
+export async function adminReportData() {
+  if (!adminUnlocked || !adminSb) throw new Error('Admin is locked. Enter the admin password again.');
+  const all = async (table, order, liveOnly) => {
+    const rows = [];
+    const page = 1000; // Supabase sends at most 1000 rows per request
+    for (let from = 0; ; from += page) {
+      let query = adminSb.from(table).select('*');
+      if (liveOnly) query = query.eq('is_test', false);
+      const { data, error } = await query.order(order).range(from, from + page - 1);
+      if (error) throw new Error(messageOf(error));
+      rows.push(...data);
+      if (data.length < page) return rows;
+    }
+  };
+  try {
+    const [settings, preorders, sales, pickups, cashCounts] = await Promise.all([
+      all('settings', 'id', false),
+      all('preorders', 'order_id', false),
+      all('sales', 'id', true),
+      all('pickups', 'id', true),
+      all('cash_counts', 'id', true),
+    ]);
+    if (!settings.length) throw new Error('No settings found. Run supabase/schema.sql in Supabase, then reload.');
+    return { settings: settings[0], preorders, sales, pickups, cashCounts };
+  } catch (error) {
+    throw new Error(messageOf(error));
+  }
+}
+
 // ---------- Shared data ----------
 export const state = {
   settings: null,

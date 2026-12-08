@@ -8,7 +8,7 @@
 
 ---
 
-## いま入っている機能（フェーズ1）
+## いま入っている機能（フェーズ1 ＋ フェーズ2の「結果の書き出し」）
 
 | 画面 | できること |
 |---|---|
@@ -18,12 +18,12 @@
 | Buy Now | 部数 → CASH／QRIS → 支払い（お釣りを大きく表示）→ 購入者情報（「Add details later」で後回し可）→ 確認 → Complete。受付番号と「Hand 2 calendars」を出して3秒後に最初へ戻る。右側にその端末の直近5件 |
 | Pick-up | Order ID（`CAL-003`／`cal003`／`3`）・名前の一部・メールで検索。部分受け取り、代理受け取り、全部受け取り済みは赤い「ALREADY PICKED UP」、未払いは黄色の警告から「Collect payment」で支払い → 受け取り。完了3秒後に Buy Now へ戻る |
 | Dashboard | 残り部数、当日販売数、予約の受け取り状況、現金・QRIS・寄付・合計 |
-| Admin（Aika のみ） | 設定（搬入部数・価格・原価・TEST／LIVE）、予約 CSV の取り込み（何度でも可）、印刷用の予約者リスト、テストデータの消去 |
+| Admin（Aika のみ） | 設定（搬入部数・価格・原価・TEST／LIVE）、予約 CSV の取り込み（何度でも可）、印刷用の予約者リスト、**結果の書き出し（Excel／CSV）**、テストデータの消去 |
 
 データベース側には、仕様書の6つのテーブル（staff / settings / preorders / sales / pickups / cash_counts）と、
 3つのデータベース関数（データベースの中で動く小さなプログラム）`record_sale`・`record_pickup`・`void_transaction` がすべて入っています。
 
-**フェーズ2で画面を作るもの**（データベースの準備は済み）：Cash タブ（現金カウント）、寄付の入力、取り消しボタン（10分ルール）、後で入力リスト、CSV の書き出し、担当者別・端末別の件数、黒字までの進み具合。
+**フェーズ2の残り**（データベースの準備は済み）：Cash タブ（現金カウント）、寄付の入力、取り消しボタン（10分ルール）、後で入力リスト、担当者別・端末別の件数、黒字までの進み具合。
 
 ---
 
@@ -55,6 +55,7 @@
 | `js/payment.js` | CASH／QRIS の支払い部品（Buy Now と Pick-up で共用） |
 | `js/store.js` | Supabase との通信、Realtime、残り部数などの計算 |
 | `js/util.js` | 金額の表示、CSV の読み込み、検索などの道具 |
+| `js/report.js` | 結果の書き出し（5つのシートの中身を作る。Excel／CSV 共通） |
 | `supabase/schema.sql` | テーブル・RLS・データベース関数をまとめた SQL（データベースへの命令文）。**1ファイルだけ** |
 
 > `supabase/migrations` フォルダは作っていません。Supabase と GitHub が連携しているため、そこに置いたファイルは自動で実行されてしまうからです。
@@ -86,10 +87,11 @@
 
 | 用途 | Email（このとおり入力） | Password |
 |---|---|---|
-| チーム全員で使う | `team@holiday-fair.invalid` | **チームパスコード**（下の注意を参照） |
-| Aika の管理者用 | `admin@holiday-fair.invalid` | **Aika の管理者パスワード**（チームパスコードとは別のもの） |
+| チーム全員で使う | `team@fair.local` | **チームパスコード**（下の注意を参照） |
+| Aika の管理者用 | `manageraika@fair.local` | **Aika の管理者パスワード**（チームパスコードとは別のもの） |
 
-- `.invalid` は「実在しないメールアドレス」用に予約された名前です。わざと届かないアドレスにして、パスワード再設定メールを悪用されないようにしています。
+- このメールは `config.js` の `TEAM_EMAIL`／`ADMIN_EMAIL` と、`supabase/schema.sql` の `app_accounts` に書いてあるものと **同じ** にしてください（3か所がそろっていないとログインできません）。
+- 実在しない（メールが届かない）アドレスにしておくと、パスワード再設定メールを悪用される心配がありません。
 - パスコードは **12文字以上** をおすすめします（例：`mango-pine-4827` のように単語と数字を組み合わせる）。公開 URL から総当たりされても破られにくくするためです。最低でも6文字必要です。
 - パスコードとパスワードは GitHub やこの README には書かず、チームには口頭や LINE などで伝えてください。
 
@@ -158,6 +160,7 @@ PC を2台用意して、次を順に試します。最初は **TEST MODE（黄�
 | 12/10 リハーサル後 | Admin → **Delete test data**（`RESET` と入力） | Aika の PC |
 | 12/11 設営時 | PTA 担当者が数えた実数を **Delivered copies** に入れる → **Mode を LIVE** → Save | Admin |
 | 12/11 設営時 | 最新の予約 CSV をもう一度取り込む → **Print the pre-order list** で紙のバックアップを印刷 | Admin |
+| 12/11 終了後 | Admin → **Export report (Excel)** で結果を保存（下の「結果の書き出し」） | Aika の PC |
 | 12/11 終了後 | 各 PC のヘッダー左の端末名 → **Forget this device**（パスコードの記憶を消す） | 各PC |
 
 ### TEST と LIVE について
@@ -200,6 +203,34 @@ PC を2台用意して、次を順に試します。最初は **TEST MODE（黄�
 > **ダウンロードした CSV は GitHub にアップロードしないでください。** 個人情報（名前・メール）が入っています。
 > 念のため `.gitignore`（Git に無視させるファイルの一覧）で `*.csv` などを除外してあります。使い終わった CSV はパソコンから削除してください。
 
+### 結果の書き出し（Excel／CSV）
+
+Admin → **Export report** → **Export report (Excel)** を押すと、`holiday-fair-report-2026-12-11.xlsx` のような名前の
+Excel ファイルが「ダウンロード」フォルダに保存されます（日付はバリ時間の今日）。押した時点のデータベースの最新の内容で作ります。
+
+| シート | 中身 |
+|---|---|
+| **Summary** | 当日販売の部数、予約の受け取り済み／未受け取り（部数と件数）、現金合計、QRIS 合計、寄付合計、売上合計、原価、利益 |
+| **Walk-in Sales** | 販売の全件。取り消した取引も入り、**Status** 列で `Valid`（有効）／`Void`（取り消し）を区別。取り消しの時刻・担当・理由も入ります |
+| **Pre-orders** | 予約ごとの部数・受け取り済み部数・未受け取り部数、支払いの状況 |
+| **Pickups** | 受け取り記録の全件（代理受け取りの名前、取り消したものは `Void`） |
+| **Cash Counts** | 現金カウントの全件（金種ごとの枚数、数えた額、差額など） |
+
+- **TEST の印が付いたデータは入りません**（TEST モード中に押しても、本番（LIVE）の記録だけで作ります）。予約データにはテストの印がないので、そのまま入ります。
+- **金額は数値**（`300000` のようにカンマなし）なので、Excel でそのまま足し算できます。
+- **日時はバリ時間（WITA、UTC+8）** で `2026-12-11 14:05:09` の形です。
+- Summary の数え方：
+  - 現金合計・QRIS 合計 ＝ 当日その方法で受け取ったお金（カレンダー代＋寄付）。取り消した取引は入りません。
+  - 売上合計 ＝ 当日販売 ＋ 予約の当日支払い ＋ 予約の事前支払い（取り込んだ CSV の Amount Paid）。寄付は入りません。
+  - 原価 ＝ **搬入部数（Delivered copies）× 1部の原価（156,750）**。売れ残りも仕入れ済みなので搬入部数で計算しています。
+  - 利益 ＝ 売上合計 − 原価。その下に「利益 ＋ 寄付」（チャリティに集まった額）もあります。
+- 各シートを **CSV** でも保存できます（**Summary (CSV)**、**Walk-in Sales (CSV)** などのボタン）。Google スプレッドシートに読み込むときに便利です。
+  ファイル名は `holiday-fair-report-2026-12-11-walk-in-sales.csv` のようになります。
+- Excel を作る部品（SheetJS）は、ボタンを押したときに公式の配布元 `cdn.sheetjs.com` から読み込みます。読み込めないときは CSV のボタンを使ってください。
+
+> **書き出したファイルには名前とメールが入っています。GitHub にアップロードしたり、公開の場所で共有したりしないでください。**
+> 念のため `.gitignore` で `*.xlsx`・`*.csv` などを除外してあります。必要な人に渡したら、パソコンからは削除してください。
+
 ### 未払いの予約（黄色の警告）
 
 「Amount Check が OK でない」または「支払額が空欄」の予約は、受け取りの前に **Collect payment** で支払いを受けます。
@@ -216,7 +247,8 @@ PC を2台用意して、次を順に試します。最初は **TEST MODE（黄�
 | 「Wrong passcode.」 | パスコードが違う。Supabase の Authentication → Users で team のパスワードを再設定できます |
 | 「This login is not allowed」 | config.js のメールと schema.sql の `app_accounts` のメールが違う。両方を同じにして schema.sql を再実行 |
 | 「Could not load data」 | schema.sql を実行していない／途中で失敗した。手順4をもう一度 |
-| 手順3で「メールアドレスが不正」と出る | `team@holiday-fair.invalid` の代わりに別のアドレス（例：`pos-team@example.org`）を使い、**config.js** と **schema.sql の `app_accounts`** の両方を同じアドレスに変えてから schema.sql を再実行 |
+| 手順3で「メールアドレスが不正」と出る | 別のアドレス（例：`pos-team@example.org`）を使い、**config.js** と **schema.sql の `app_accounts`** の両方を同じアドレスに変えてから schema.sql を再実行 |
+| Export で「Not downloaded: The Excel maker (SheetJS) could not be loaded」 | Excel を作る部品（SheetJS）を `cdn.sheetjs.com` から読み込めなかった。インターネットを確認してもう一度押す。学校のネットワークで止められている場合は、下の **CSV ボタン** で各シートを保存する（CSV は SheetJS なしで作れます） |
 | ヘッダーが黄色「Online, updates delayed」 | 保存はできるが自動反映が止まっている。30秒ごとの自動再読み込みで追いつきます。続くなら再読み込み |
 | ヘッダーが赤「Offline」 | インターネットが切れている。販売は保存されません。つながったら Complete をもう一度押す（二重記録にはなりません）。長く続く場合は紙の予約者リストで対応 |
 | データが API で読めない | Project Settings → Data API で Data API が有効か、Exposed schemas に `public` があるか確認 |
