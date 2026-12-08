@@ -1,6 +1,7 @@
 // Builds the end-of-day report as plain tables (rows of cells).
 // No screen and no database here, so it can be tested on its own.
-// - Test records are left out.
+// - LIVE mode: test records are left out.
+//   TEST mode: test records are included and the report is marked TEST DATA.
 // - Money is a plain number (300000), never text like "Rp 300.000".
 // - Dates and times are Bali time (WITA, UTC+8), e.g. "2026-12-11 14:05:09".
 import { isAmountCheckOk } from './util.js';
@@ -71,22 +72,35 @@ export const SHEET_FILES = {
   cash: 'cash-counts',
 };
 
-export function reportFileName(generatedAt, sheetKey) {
-  const date = witaDate(generatedAt);
-  return sheetKey
-    ? `holiday-fair-report-${date}-${SHEET_FILES[sheetKey]}.csv`
-    : `holiday-fair-report-${date}.xlsx`;
+// holiday-fair-report-2026-12-11.xlsx, or holiday-fair-report-TEST-2026-12-11.xlsx in TEST mode
+export function reportFileName(generatedAt, sheetKey, testMode = false) {
+  const base = `holiday-fair-report-${testMode ? 'TEST-' : ''}${witaDate(generatedAt)}`;
+  return sheetKey ? `${base}-${SHEET_FILES[sheetKey]}.csv` : `${base}.xlsx`;
+}
+
+// Payment method typed in the pre-order sheet -> 'QRIS' | 'Bank Transfer' | 'Other'
+export function advanceMethod(value) {
+  const v = String(value || '').toLowerCase();
+  if (v.includes('qris')) return 'QRIS';
+  if (v.includes('transfer') || v.includes('bank')) return 'Bank Transfer';
+  return 'Other';
 }
 
 // data: { settings, preorders, sales, pickups, cashCounts, generatedAt }
+// Test records are included only when settings.mode is 'TEST'.
 // Returns { sheets: [{ key, name, rows }] }; rows[0] is the header row
 // (the Summary sheet is a list of Item / Value / Note instead).
 export function buildReport(data) {
   const settings = data.settings || {};
   const preorders = [...(data.preorders || [])].sort(byOrderId);
-  const sales = (data.sales || []).filter((x) => !x.is_test).sort(byNumber);
-  const pickups = (data.pickups || []).filter((x) => !x.is_test).sort(byNumber);
-  const cashCounts = (data.cashCounts || []).filter((x) => !x.is_test).sort(byNumber);
+  const testMode = settings.mode === 'TEST';
+  const keep = (x) => testMode || !x.is_test;
+  const sales = (data.sales || []).filter(keep).sort(byNumber);
+  const pickups = (data.pickups || []).filter(keep).sort(byNumber);
+  const cashCounts = (data.cashCounts || []).filter(keep).sort(byNumber);
+  // In a TEST report every list gets a "Test record" column at the end
+  const testHeader = testMode ? ['Test record'] : [];
+  const testCell = (x) => (testMode ? [x.is_test ? 'Yes' : 'No'] : []);
 
   const validSales = sales.filter((x) => !x.voided);
   const validPickups = pickups.filter((x) => !x.voided);
@@ -130,10 +144,28 @@ export function buildReport(data) {
   const profit = salesTotal - cost;
   const voidCount = sales.length - validSales.length;
 
+  // ----- Sales breakdown -----
+  const advanceBy = { QRIS: 0, 'Bank Transfer': 0, Other: 0 };
+  const advanceCount = { QRIS: 0, 'Bank Transfer': 0, Other: 0 };
+  for (const p of preorders) {
+    const paid = Number(p.amount_paid) || 0;
+    if (!paid) continue;
+    const m = advanceMethod(p.payment_method);
+    advanceBy[m] += paid;
+    advanceCount[m] += 1;
+  }
+  const fairCashSales = total(cash, (x) => x.amount);
+  const fairQrisSales = total(qris, (x) => x.amount);
+  const cashDonations = total(cash, (x) => x.donation);
+  const qrisDonations = total(qris, (x) => x.donation);
+
   const summary = [
+    ...(testMode ? [['TEST DATA', 'The app was in TEST mode: this report includes test records', null]] : []),
     ['Holiday Fair calendar sale: report', null, null],
     ['Created (WITA)', witaDateTime(data.generatedAt), null],
-    ['Test records', 'Not included', 'Only real (LIVE) records are in this report'],
+    testMode
+      ? ['Test records', 'Included', 'TEST mode: test and real records are both counted (as on the app screens)']
+      : ['Test records', 'Not included', 'Only real (LIVE) records are in this report'],
     [null, null, null],
     ['Item', 'Value', 'How it is counted'],
     ['Delivered copies', delivered, 'Counted at setup (Admin settings)'],
@@ -153,6 +185,22 @@ export function buildReport(data) {
     ['Profit', profit, 'Sales total - cost'],
     ['Profit + donations', profit + donations, 'Everything raised for the charity'],
     ['Void sales', voidCount, 'Listed in Walk-in Sales with Status "Void", not counted above'],
+    [null, null, null],
+    ['Sales breakdown', 'Value', 'How it is counted'],
+    ['Pre-order payments in advance: QRIS', advanceBy.QRIS,
+      `Amount paid of ${count(advanceCount.QRIS, 'order')} with Payment method QRIS`],
+    ['Pre-order payments in advance: Bank Transfer', advanceBy['Bank Transfer'],
+      `Amount paid of ${count(advanceCount['Bank Transfer'], 'order')} with Payment method Bank Transfer`],
+    ...(advanceBy.Other
+      ? [['Pre-order payments in advance: other / blank', advanceBy.Other,
+          `${count(advanceCount.Other, 'order')} with another or no Payment method. Check the Pre-orders sheet`]]
+      : []),
+    ['Cash sales at the fair', fairCashSales, 'Calendars paid in cash at the fair (walk-in + pre-order payments at the desk). Donations not included'],
+    ['QRIS sales at the fair', fairQrisSales, 'Calendars paid by QRIS at the fair (walk-in + pre-order payments at the desk). Donations not included'],
+    ['Breakdown total', advanceBy.QRIS + advanceBy['Bank Transfer'] + advanceBy.Other + fairCashSales + fairQrisSales,
+      'The rows above added up. Same as Sales total'],
+    ['Donations: cash', cashDonations, `Cash donations (${count(cash.filter((x) => Number(x.donation) > 0).length, 'payment')})`],
+    ['Donations: QRIS', qrisDonations, `QRIS donations (${count(qris.filter((x) => Number(x.donation) > 0).length, 'payment')})`],
   ];
 
   // ----- Walk-in Sales (every sale, valid and void) -----
@@ -160,6 +208,7 @@ export function buildReport(data) {
     'Receipt No', 'Status', 'Type', 'Date/time (WITA)', 'Pre-order ID', 'Copies', 'Unit price',
     'Amount', 'Donation', 'Total paid', 'Method', 'Cash received', 'Change', 'QRIS ref (last 4)',
     'Buyer name', 'Buyer email', 'Buyer type', 'Details later', 'Staff', 'Device', ...VOID_HEADERS,
+    ...testHeader,
   ]];
   for (const x of sales) {
     salesRows.push([
@@ -184,6 +233,7 @@ export function buildReport(data) {
       text(x.staff_name),
       text(x.device_name),
       ...voidColumns(x),
+      ...testCell(x),
     ]);
   }
 
@@ -205,14 +255,14 @@ export function buildReport(data) {
   // ----- Pickups (every record, valid and void) -----
   const pickupRows = [[
     'ID', 'Status', 'Date/time (WITA)', 'Order ID', 'Buyer name', 'Copies', 'Collected by',
-    'Receiver name', 'Staff', 'Device', ...VOID_HEADERS,
+    'Receiver name', 'Staff', 'Device', ...VOID_HEADERS, ...testHeader,
   ]];
   for (const k of pickups) {
     pickupRows.push([
       num(k.id), k.voided ? 'Void' : 'Valid', witaDateTime(k.created_at), text(k.preorder_id),
       text(nameOf.get(k.preorder_id)), num(k.qty),
       k.receiver_type === 'proxy' ? 'Someone else' : 'Buyer',
-      text(k.receiver_name), text(k.staff_name), text(k.device_name), ...voidColumns(k),
+      text(k.receiver_name), text(k.staff_name), text(k.device_name), ...voidColumns(k), ...testCell(k),
     ]);
   }
 
@@ -229,7 +279,7 @@ export function buildReport(data) {
     ...DENOMINATIONS.map((d) => `${d} count`),
     ...extras.map((d) => `${d} count`),
     'Counted amount', 'Expected amount', 'Difference', 'Note', 'Counted by', 'Witness',
-    'Staff', 'Device', ...VOID_HEADERS,
+    'Staff', 'Device', ...VOID_HEADERS, ...testHeader,
   ]];
   for (const c of cashCounts) {
     const d = c.denominations || {};
@@ -238,11 +288,12 @@ export function buildReport(data) {
       ...DENOMINATIONS.map((v) => num(d[String(v)]) ?? 0),
       ...extras.map((v) => num(d[v]) ?? 0),
       num(c.counted_amount), num(c.expected_amount), num(c.difference), text(c.note),
-      text(c.counted_by), text(c.witness), text(c.staff_name), text(c.device_name), ...voidColumns(c),
+      text(c.counted_by), text(c.witness), text(c.staff_name), text(c.device_name), ...voidColumns(c), ...testCell(c),
     ]);
   }
 
   return {
+    testMode,
     sheets: [
       { key: 'summary', name: 'Summary', rows: summary },
       { key: 'sales', name: 'Walk-in Sales', rows: salesRows },

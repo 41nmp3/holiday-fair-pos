@@ -142,8 +142,9 @@ export async function adminRpc(name, args) {
 }
 
 // Reads everything the end-of-day report needs with the admin login,
-// fresh from the database (not the copy on screen). Test records are
-// filtered out by the database query itself.
+// fresh from the database (not the copy on screen). In LIVE mode test
+// records are filtered out by the database query itself; in TEST mode
+// they are included (the report is then marked TEST DATA).
 export async function adminReportData() {
   if (!adminUnlocked || !adminSb) throw new Error('Admin is locked. Enter the admin password again.');
   const all = async (table, order, liveOnly) => {
@@ -159,14 +160,15 @@ export async function adminReportData() {
     }
   };
   try {
-    const [settings, preorders, sales, pickups, cashCounts] = await Promise.all([
-      all('settings', 'id', false),
-      all('preorders', 'order_id', false),
-      all('sales', 'id', true),
-      all('pickups', 'id', true),
-      all('cash_counts', 'id', true),
-    ]);
+    const settings = await all('settings', 'id', false);
     if (!settings.length) throw new Error('No settings found. Run supabase/schema.sql in Supabase, then reload.');
+    const liveOnly = settings[0].mode !== 'TEST';
+    const [preorders, sales, pickups, cashCounts] = await Promise.all([
+      all('preorders', 'order_id', false),
+      all('sales', 'id', liveOnly),
+      all('pickups', 'id', liveOnly),
+      all('cash_counts', 'id', liveOnly),
+    ]);
     return { settings: settings[0], preorders, sales, pickups, cashCounts };
   } catch (error) {
     throw new Error(messageOf(error));

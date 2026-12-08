@@ -415,11 +415,11 @@ export function createAdminView(app) {
           }
           XLSX.utils.book_append_sheet(book, ws, sheet.name);
         }
-        fileName = reportFileName(generatedAt);
+        fileName = reportFileName(generatedAt, null, report.testMode);
         XLSX.writeFile(book, fileName, { compression: true });
       } else {
         const sheet = report.sheets.find((x) => x.key === what);
-        fileName = reportFileName(generatedAt, what);
+        fileName = reportFileName(generatedAt, what, report.testMode);
         // \uFEFF tells Excel the file is UTF-8, so names with accents show correctly
         downloadBlob(new Blob(['\uFEFF' + toCSV(sheet.rows)], { type: 'text/csv;charset=utf-8' }), fileName);
       }
@@ -437,10 +437,11 @@ export function createAdminView(app) {
       h('h2', null, 'Export report'),
       h('p', { class: 'muted' },
         'One Excel file with 5 sheets: Summary, Walk-in Sales, Pre-orders, Pickups and Cash Counts. '
-        + 'It reads the latest data from the database. Test records are not included. '
+        + 'It reads the latest data from the database. In LIVE mode test records are left out. '
         + 'Times are Bali time (WITA). Money is a plain number (300000) so Excel can add it up.'),
       store.isTestMode()
-        ? h('div', { class: 'alert alert-warn' }, 'The app is in TEST mode. Test records are left out, so the report shows only real (LIVE) records.')
+        ? h('div', { class: 'alert alert-warn' }, 'The app is in TEST mode: the report includes test records, '
+          + 'is named holiday-fair-report-TEST-(date) and says TEST DATA at the top of Summary.')
         : null,
       h('div', { class: 'nav-row nav-row-start' },
         h('button', { id: 'export-xlsx', class: 'btn btn-primary', disabled: !!busy, onclick: () => exportReport('xlsx') },
