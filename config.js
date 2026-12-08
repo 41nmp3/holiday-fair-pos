@@ -13,5 +13,5 @@ window.APP_CONFIG = {
   // Supabase > Authentication > Users で作る2つのログイン用アカウント。
   // 変える場合は supabase/schema.sql の app_accounts も同じメールに変えること。
   TEAM_EMAIL: 'team@fair.local',
-  ADMIN_EMAIL: 'managerAika@fair.local',
+  ADMIN_EMAIL: 'manageraika@fair.local',
 };
