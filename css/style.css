@@ -599,6 +599,8 @@ button:disabled { cursor: not-allowed; }
 .file-input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .file-label:focus-within { outline: 3px solid var(--plum); outline-offset: 2px; }
 .mapping { margin-top: 1.2rem; }
+.export-sub { margin-top: 1.8rem; }
+.export-note { margin: 1.2rem 0 0; }
 .check-list { padding-left: 1.2rem; }
 .check-list li { margin: 0.25rem 0; }
 .table-wrap { overflow-x: auto; max-height: 28rem; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-s); }

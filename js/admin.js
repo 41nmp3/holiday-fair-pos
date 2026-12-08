@@ -1,7 +1,47 @@
-// Admin (Aika only): settings, TEST/LIVE, pre-order import, print list, delete test data.
+// Admin (Aika only): settings, TEST/LIVE, pre-order import, print list,
+// export report (Excel / CSV), delete test data.
 import { h, replaceContent, money, calendars, parseCSV, parseAmount, parseQty, guessColumns,
   IMPORT_FIELDS, orderKey, isAmountCheckOk, sum } from './util.js';
 import * as store from './store.js';
+import { buildReport, toCSV, columnWidths, reportFileName } from './report.js';
+
+// SheetJS (makes the .xlsx file). Loaded from its official CDN only when
+// Aika taps "Export report (Excel)", so the sale screens never wait for it.
+const SHEETJS_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+let sheetjsLoading = null;
+
+function loadSheetJS() {
+  if (window.XLSX?.utils) return Promise.resolve(window.XLSX);
+  if (!sheetjsLoading) {
+    sheetjsLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = SHEETJS_URL;
+      script.async = true;
+      script.onload = () => {
+        if (window.XLSX?.utils) resolve(window.XLSX);
+        else fail();
+      };
+      script.onerror = fail;
+      function fail() {
+        sheetjsLoading = null; // try again next time
+        script.remove();
+        reject(new Error('The Excel maker (SheetJS) could not be loaded. Check the internet and try again, or download the CSV files below.'));
+      }
+      document.head.append(script);
+    });
+  }
+  return sheetjsLoading;
+}
+
+// Saves a file made in the browser to the Downloads folder
+function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: fileName, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 
 export function createAdminView(app) {
   const root = h('section', { class: 'view view-admin', 'aria-label': 'Admin' });
@@ -11,6 +51,7 @@ export function createAdminView(app) {
     draft: null, draftDirty: false, settingsBusy: false, settingsMsg: null, settingsError: null,
     imp: null, // { fileName, headers, rows, mapping, busy, error, result }
     resetText: '', resetBusy: false, resetMsg: null, resetError: null,
+    exportBusy: null, exportMsg: null, exportError: null, // exportBusy: 'xlsx' or a sheet key
   };
 
   // ---------- Locked ----------
@@ -339,6 +380,89 @@ export function createAdminView(app) {
     );
   }
 
+  // ---------- Export report ----------
+  const REPORT_SHEETS = [
+    { key: 'summary', label: 'Summary' },
+    { key: 'sales', label: 'Walk-in Sales' },
+    { key: 'preorders', label: 'Pre-orders' },
+    { key: 'pickups', label: 'Pickups' },
+    { key: 'cash', label: 'Cash Counts' },
+  ];
+
+  // what: 'xlsx' for the Excel file, or one sheet key for a CSV file
+  async function exportReport(what) {
+    if (ui.exportBusy) return;
+    ui.exportBusy = what;
+    ui.exportMsg = null;
+    ui.exportError = null;
+    render();
+    try {
+      // Start loading SheetJS while the data downloads
+      const xlsxReady = what === 'xlsx' ? loadSheetJS() : null;
+      xlsxReady?.catch(() => {}); // a failure is reported below, when it is awaited
+      const data = await store.adminReportData();
+      const generatedAt = Date.now();
+      const report = buildReport({ ...data, generatedAt });
+      let fileName;
+      if (what === 'xlsx') {
+        const XLSX = await xlsxReady;
+        const book = XLSX.utils.book_new();
+        for (const sheet of report.sheets) {
+          const ws = XLSX.utils.aoa_to_sheet(sheet.rows);
+          ws['!cols'] = columnWidths(sheet.rows).map((wch) => ({ wch }));
+          if (sheet.key !== 'summary' && sheet.rows.length > 1) {
+            ws['!autofilter'] = { ref: ws['!ref'] }; // filter buttons on the header row
+          }
+          XLSX.utils.book_append_sheet(book, ws, sheet.name);
+        }
+        fileName = reportFileName(generatedAt, null, report.testMode);
+        XLSX.writeFile(book, fileName, { compression: true });
+      } else {
+        const sheet = report.sheets.find((x) => x.key === what);
+        fileName = reportFileName(generatedAt, what, report.testMode);
+        // \uFEFF tells Excel the file is UTF-8, so names with accents show correctly
+        downloadBlob(new Blob(['\uFEFF' + toCSV(sheet.rows)], { type: 'text/csv;charset=utf-8' }), fileName);
+      }
+      ui.exportMsg = `Downloaded ${fileName}. Look in the Downloads folder.`;
+    } catch (error) {
+      ui.exportError = `Not downloaded: ${error.message}`;
+    }
+    ui.exportBusy = null;
+    render();
+  }
+
+  function viewExport() {
+    const busy = ui.exportBusy;
+    return h('section', { class: 'admin-section' },
+      h('h2', null, 'Export report'),
+      h('p', { class: 'muted' },
+        'One Excel file with 5 sheets: Summary, Walk-in Sales, Pre-orders, Pickups and Cash Counts. '
+        + 'It reads the latest data from the database. In LIVE mode test records are left out. '
+        + 'Times are Bali time (WITA). Money is a plain number (300000) so Excel can add it up.'),
+      store.isTestMode()
+        ? h('div', { class: 'alert alert-warn' }, 'The app is in TEST mode: the report includes test records, '
+          + 'is named holiday-fair-report-TEST-(date) and says TEST DATA at the top of Summary.')
+        : null,
+      h('div', { class: 'nav-row nav-row-start' },
+        h('button', { id: 'export-xlsx', class: 'btn btn-primary', disabled: !!busy, onclick: () => exportReport('xlsx') },
+          busy === 'xlsx' ? 'Making the Excel file…' : 'Export report (Excel)'),
+      ),
+      h('h3', { class: 'export-sub' }, 'One sheet as CSV'),
+      h('p', { class: 'muted' }, 'The same sheets as separate CSV files, for Google Sheets or other apps.'),
+      h('div', { class: 'chip-row' },
+        REPORT_SHEETS.map((x) => h('button', {
+          class: 'btn btn-secondary btn-small', 'data-export': x.key, disabled: !!busy,
+          onclick: () => exportReport(x.key),
+        }, busy === x.key ? 'Downloading…' : `${x.label} (CSV)`)),
+      ),
+      ui.exportError ? h('div', { class: 'alert alert-stop', role: 'alert' }, ui.exportError) : null,
+      ui.exportMsg ? h('div', { class: 'alert alert-done', role: 'status' }, ui.exportMsg) : null,
+      h('p', { class: 'text-warn export-note' },
+        'These files hold buyers\' names and emails. Keep them on this computer or the school drive only: '
+        + 'do not upload them to GitHub or share them publicly, and delete them when they are no longer needed.'),
+    );
+  }
+
   // ---------- Delete test data ----------
   function viewReset() {
     const st = store.state;
@@ -395,6 +519,7 @@ export function createAdminView(app) {
       viewSettings(),
       viewImport(),
       viewPrint(),
+      viewExport(),
       viewReset(),
     );
   }
