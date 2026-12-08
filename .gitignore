@@ -1,0 +1,31 @@
+# ---------------------------------------------------------------
+# 個人情報が入るファイルは絶対にリポジトリに入れない
+# (予約者リスト、書き出したデータ、スプレッドシートのコピー)
+# ---------------------------------------------------------------
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.xlsm
+*.ods
+*.numbers
+*.pdf
+exports/
+private/
+data/
+
+# 秘密の値 (Supabase の secret key、パスワードなど)
+.env
+.env.*
+*.key
+*.pem
+supabase/.temp/
+supabase/.branches/
+
+# パソコンやエディタが勝手に作るファイル
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+node_modules/
