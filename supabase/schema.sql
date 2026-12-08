@@ -23,8 +23,8 @@ create table if not exists public.app_accounts (
 );
 
 insert into public.app_accounts (email, role) values
-  ('team@holiday-fair.invalid',  'team'),
-  ('admin@holiday-fair.invalid', 'admin')
+  ('team@fair.local',  'team'),
+  ('manageraika@fair.local', 'admin')
 on conflict (email) do update set role = excluded.role;
 
 
